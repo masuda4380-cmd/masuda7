@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>家計簿アプリ（月別・年別対応版）</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; padding: 0; background: #f9f9f9; color: #333; }
+    .container { width: 90%; max-width: 900px; margin: 20px auto; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    h1, h2 { text-align: center; margin-top: 0; }
+    form { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+    .form-group { flex: 1 1 150px; display: flex; flex-direction: column; }
+    .form-group label { font-weight: bold; margin-bottom: 5px; }
+    .form-group input, .form-group select { padding: 5px; font-size: 1rem; border: 1px solid #ccc; border-radius: 4px; }
+    button { padding: 10px 15px; font-size: 1rem; background: #007bff; color: #fff; border: none; border-radius: 4px; cursor: pointer; height: 40px; align-self: flex-end; }
+    button:hover { background: #0056b3; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: center; }
+    th { background: #007bff; color: #fff; }
+    tr:nth-child(even) { background: #f2f2f2; }
+    .delete-btn { padding: 4px 8px; background: #dc3545; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+    .delete-btn:hover { background: #c82333; }
+    .summary-box { background: #f0f8ff; padding: 10px; border-radius: 8px; margin-bottom: 20px; }
+    .summary-box p { margin: 5px 0; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>家計簿アプリ</h1>
+    <form id="transaction-form">
+      <div class="form-group">
+        <label for="date">日付</label>
+        <input type="date" id="date" required>
+      </div>
+      <div class="form-group">
+        <label for="type">タイプ</label>
+        <select id="type">
+          <option value="income">収入</option>
+          <option value="expense">支出</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="category">カテゴリ</label>
+        <input list="category-list" type="text" id="category" required>
+        <datalist id="category-list"></datalist>
+      </div>
+      <div class="form-group">
+        <label for="description">説明</label>
+        <input type="text" id="description" required>
+      </div>
+      <div class="form-group">
+        <label for="amount">金額</label>
+        <input type="number" id="amount" min="0" step="0.01" required>
+      </div>
+      <button type="submit">追加</button>
+    </form>
+
+    <div class="summary-box">
+      <h2>全期間集計</h2>
+      <p>総収入: ¥<span id="total-income">0</span></p>
+      <p>総支出: ¥<span id="total-expense">0</span></p>
+      <p>収支: ¥<span id="balance">0</span></p>
+    </div>
+
+    <h2>カテゴリ別内訳</h2>
+    <table id="category-summary-table">
+      <thead>
+        <tr><th>カテゴリ</th><th>収入</th><th>支出</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <h2>月別集計</h2>
+    <table id="monthly-summary-table">
+      <thead>
+        <tr><th>月（YYYY-MM）</th><th>収入</th><th>支出</th><th>収支</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <h2>年別集計</h2>
+    <table id="yearly-summary-table">
+      <thead>
+        <tr><th>年（YYYY）</th><th>収入</th><th>支出</th><th>収支</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <h2>取引一覧</h2>
+    <table id="transactions-table">
+      <thead>
+        <tr><th>日付</th><th>タイプ</th><th>カテゴリ</th><th>説明</th><th>金額</th><th>操作</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const form = document.getElementById('transaction-form');
+      const dateInput = document.getElementById('date');
+      const typeInput = document.getElementById('type');
+      const categoryInput = document.getElementById('category');
+      const descriptionInput = document.getElementById('description');
+      const amountInput = document.getElementById('amount');
+      const categoryList = document.getElementById('category-list');
+      const totalIncomeEl = document.getElementById('total-income');
+      const totalExpenseEl = document.getElementById('total-expense');
+      const balanceEl = document.getElementById('balance');
+      const categorySummaryBody = document.querySelector('#category-summary-table tbody');
+      const monthlySummaryBody = document.querySelector('#monthly-summary-table tbody');
+      const yearlySummaryBody = document.querySelector('#yearly-summary-table tbody');
+      const transactionsBody = document.querySelector('#transactions-table tbody');
+
+      let transactions = [];
+
+      // localStorage が使えるかチェック
+      let storageAvailable = true;
+      try {
+        localStorage.setItem('__test__', '1');
+        localStorage.removeItem('__test__');
+      } catch (e) {
+        storageAvailable = false;
+      }
+
+      function load() {
+        if (!storageAvailable) return;
+        const stored = localStorage.getItem('transactions_month_year');
+        transactions = stored ? JSON.parse(stored) : [];
+      }
+
+      function save() {
+        if (!storageAvailable) return;
+        localStorage.setItem('transactions_month_year', JSON.stringify(transactions));
+      }
+
+      // カテゴリ候補を更新
+      function updateCategoryList() {
+        categoryList.innerHTML = '';
+        const set = new Set();
+        transactions.forEach(t => { if (t.category) set.add(t.category); });
+        set.forEach(cat => {
+          const opt = document.createElement('option');
+          opt.value = cat;
+          categoryList.appendChild(opt);
+        });
+      }
+
+      // 全期間集計
+      function updateSummary() {
+        let income = 0, expense = 0;
+        transactions.forEach(t => {
+          if (t.type === 'income') income += t.amount; else expense += t.amount;
+        });
+        totalIncomeEl.textContent = income.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        totalExpenseEl.textContent = expense.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const bal = income - expense;
+        balanceEl.textContent = bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      // カテゴリ別集計
+      function updateCategorySummary() {
+        categorySummaryBody.innerHTML = '';
+        const categories = {};
+        transactions.forEach(t => {
+          if (!categories[t.category]) categories[t.category] = { income: 0, expense: 0 };
+          if (t.type === 'income') categories[t.category].income += t.amount; else categories[t.category].expense += t.amount;
+        });
+        Object.keys(categories).forEach(cat => {
+          const row = document.createElement('tr');
+          const inc = categories[cat].income.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          const exp = categories[cat].expense.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          row.innerHTML = `<td>${cat}</td><td>¥${inc}</td><td>¥${exp}</td>`;
+          categorySummaryBody.appendChild(row);
+        });
+      }
+
+      // 月別集計
+      function updateMonthlySummary() {
+        monthlySummaryBody.innerHTML = '';
+        const months = {};
+        transactions.forEach(t => {
+          const key = t.date.slice(0, 7); // YYYY-MM
+          if (!months[key]) months[key] = { income: 0, expense: 0 };
+          if (t.type === 'income') months[key].income += t.amount; else months[key].expense += t.amount;
+        });
+        Object.keys(months).sort().forEach(key => {
+          const inc = months[key].income;
+          const exp = months[key].expense;
+          const bal = inc - exp;
+          const row = document.createElement('tr');
+          row.innerHTML = `<td>${key}</td><td>¥${inc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>¥${exp.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>¥${bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`;
+          monthlySummaryBody.appendChild(row);
+        });
+      }
+
+      // 年別集計
+      function updateYearlySummary() {
+        yearlySummaryBody.innerHTML = '';
+        const years = {};
+        transactions.forEach(t => {
+          const key = t.date.slice(0, 4); // YYYY
+          if (!years[key]) years[key] = { income: 0, expense: 0 };
+          if (t.type === 'income') years[key].income += t.amount; else years[key].expense += t.amount;
+        });
+        Object.keys(years).sort().forEach(key => {
+          const inc = years[key].income;
+          const exp = years[key].expense;
+          const bal = inc - exp;
+          const row = document.createElement('tr');
+          row.innerHTML = `<td>${key}</td><td>¥${inc.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>¥${exp.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>¥${bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`;
+          yearlySummaryBody.appendChild(row);
+        });
+      }
+
+      // 取引一覧
+      function updateTransactionsTable() {
+        transactionsBody.innerHTML = '';
+        transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+        transactions.forEach(t => {
+          const tr = document.createElement('tr');
+          const formattedAmount = t.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          tr.innerHTML = `
+            <td>${t.date}</td>
+            <td>${t.type === 'income' ? '収入' : '支出'}</td>
+            <td>${t.category}</td>
+            <td>${t.description}</td>
+            <td style="color:${t.type === 'income' ? '#28a745' : '#dc3545'};">${t.type === 'income' ? '' : '-'}¥${formattedAmount}</td>
+            <td><button class="delete-btn">削除</button></td>
+          `;
+          tr.querySelector('.delete-btn').addEventListener('click', () => {
+            transactions = transactions.filter(tx => tx.id !== t.id);
+            save();
+            updateCategoryList();
+            render();
+          });
+          transactionsBody.appendChild(tr);
+        });
+      }
+
+      function render() {
+        updateSummary();
+        updateCategorySummary();
+        updateMonthlySummary();
+        updateYearlySummary();
+        updateTransactionsTable();
+      }
+
+      // フォーム送信処理
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const date = dateInput.value;
+        const type = typeInput.value;
+        const category = categoryInput.value.trim();
+        const description = descriptionInput.value.trim();
+        const amount = parseFloat(amountInput.value);
+        if (!date || !category || !description || isNaN(amount)) {
+          alert('全項目を入力してください');
+          return;
+        }
+        transactions.push({ id: Date.now(), date, type, category, description, amount });
+        save();
+        form.reset();
+        dateInput.valueAsDate = new Date();
+        updateCategoryList();
+        render();
+      });
+
+      // 初期ロード
+      load();
+      updateCategoryList();
+      render();
+      dateInput.valueAsDate = new Date();
+    });
+  </script>
+</body>
+</html>
